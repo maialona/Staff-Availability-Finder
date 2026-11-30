@@ -76,6 +76,62 @@ const buildStatsGridCopyText = (rows) =>
     )
     .join("\n");
 
+// 加班費時數詳細版：各假別 × 倍數。合併版由這份定義依倍數加總。
+const OVERTIME_DETAIL_GROUPS = [
+  {
+    label: "平日",
+    headerClass: "bg-rose-50 text-brand-coral",
+    columns: [
+      { rate: "1.34", getValue: (item) => item.normal_8_10 },
+      { rate: "1.67", getValue: (item) => item.normal_gt10 },
+    ],
+  },
+  {
+    label: "休息日",
+    headerClass: "bg-sky-50 text-sky-600",
+    columns: [
+      { rate: "1.34", getValue: (item) => item.rest_lte2 },
+      { rate: "1.67", getValue: (item) => item.rest_lte8 },
+      { rate: "2.67", getValue: (item) => item.rest_gt8 },
+    ],
+  },
+  {
+    label: "例假日",
+    headerClass: "bg-amber-50 text-amber-600",
+    columns: [
+      { rate: "1", getValue: (item) => item.holDayCount * 8 },
+      { rate: "2", getValue: (item) => item.hol_gt8 },
+    ],
+  },
+  {
+    label: "國定假日",
+    headerClass: "bg-emerald-50 text-emerald-600",
+    columns: [
+      { rate: "1", getValue: (item) => item.natDayCount * 8 },
+      { rate: "1.34", getValue: (item) => item.nat_8_10 },
+      { rate: "1.67", getValue: (item) => item.nat_gt10 },
+    ],
+  },
+];
+
+const OVERTIME_DETAIL_COLUMNS = OVERTIME_DETAIL_GROUPS.flatMap((group) =>
+  group.columns.map((column) => ({
+    ...column,
+    key: `${group.label}${column.rate}`,
+  })),
+);
+
+const OVERTIME_MERGED_COLUMNS = ["1.34", "1.67", "2.67", "1", "2"].map(
+  (rate) => ({
+    key: rate,
+    rate,
+    getValue: (item) =>
+      +OVERTIME_DETAIL_COLUMNS.filter((column) => column.rate === rate)
+        .reduce((sum, column) => sum + column.getValue(item), 0)
+        .toFixed(2),
+  }),
+);
+
 export const StatsView = ({
   statsData,
   dataDateRange,
@@ -94,6 +150,7 @@ export const StatsView = ({
   const [copiedList, setCopiedList] = React.useState(false);
   const [copiedDetail, setCopiedDetail] = React.useState(false);
   const [copiedOT, setCopiedOT] = React.useState(false);
+  const [otDetailed, setOtDetailed] = React.useState(false);
 
   React.useEffect(() => {
     const t = requestAnimationFrame(() => setMounted(true));
@@ -138,6 +195,25 @@ export const StatsView = ({
     ),
   );
   const statsGridRows = buildStatsGridRows(sorted);
+  const otColumns = otDetailed
+    ? OVERTIME_DETAIL_COLUMNS
+    : OVERTIME_MERGED_COLUMNS;
+  const otHeaderRowSpan = otDetailed ? 2 : 1;
+
+  const handleOvertimeCopy = () => {
+    const headers = ["姓名", "實際工時", "轉場", ...otColumns.map((column) => column.key)];
+    const rows = sorted.map((item) =>
+      [
+        item.staff.name,
+        item.normal_1_8 || "-",
+        item.transitHoursTotal || "-",
+        ...otColumns.map((column) => column.getValue(item) || "-"),
+      ].join("\t"),
+    );
+    navigator.clipboard.writeText([headers.join("\t"), ...rows].join("\n"));
+    setCopiedOT(true);
+    setTimeout(() => setCopiedOT(false), 1500);
+  };
 
   const handleGridCopy = () => {
     navigator.clipboard.writeText(buildStatsGridCopyText(statsGridRows));
@@ -660,65 +736,100 @@ export const StatsView = ({
         <Card className="p-5 overflow-hidden">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-base font-bold text-brand-slate">加班費時數</h3>
-            <button
-              onClick={() => {
-                const headers = ["姓名", "實際工時", "轉場", "1.34", "1.67", "2.67", "1", "2"];
-                const rows = sorted.map((item) => {
-                  const actualHours = item.normal_1_8;
-                  const r134 = +(item.normal_8_10 + item.rest_lte2 + item.nat_8_10).toFixed(2);
-                  const r167 = +(item.normal_gt10 + item.rest_lte8 + item.nat_gt10).toFixed(2);
-                  const r267 = item.rest_gt8;
-                  const r1x = (item.holDayCount + item.natDayCount) * 8;
-                  const r2x = item.hol_gt8;
-                  return [item.staff.name, actualHours || "-", item.transitHoursTotal || "-", r134 || "-", r167 || "-", r267 || "-", r1x || "-", r2x || "-"].join("\t");
-                });
-                navigator.clipboard.writeText([headers.join("\t"), ...rows].join("\n"));
-                setCopiedOT(true);
-                setTimeout(() => setCopiedOT(false), 1500);
-              }}
-              className="p-1.5 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"
-              title="複製表格"
-            >
-              {copiedOT ? (
-                <Check size={15} className="text-green-500" />
-              ) : (
-                <Copy size={15} />
-              )}
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={otDetailed}
+                onClick={() => setOtDetailed((prev) => !prev)}
+                className="inline-flex items-center gap-2 text-xs font-bold text-slate-500"
+              >
+                詳細版
+                <span
+                  className={cn(
+                    "relative inline-block h-5 w-9 rounded-full transition-colors",
+                    otDetailed ? "bg-brand-coral" : "bg-slate-200",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform",
+                      otDetailed && "translate-x-4",
+                    )}
+                  />
+                </span>
+              </button>
+              <button
+                onClick={handleOvertimeCopy}
+                className="p-1.5 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"
+                title="複製表格"
+              >
+                {copiedOT ? (
+                  <Check size={15} className="text-green-500" />
+                ) : (
+                  <Copy size={15} />
+                )}
+              </button>
+            </div>
           </div>
           <div className="overflow-x-auto -mx-5 px-5">
-            <table className="w-full text-xs border-collapse min-w-[620px]">
+            <table
+              className={cn(
+                "w-full text-xs border-collapse",
+                otDetailed ? "min-w-[860px]" : "min-w-[620px]",
+              )}
+            >
               <thead>
                 <tr>
-                  <th className="sticky left-0 z-10 bg-white border border-slate-200 px-2 py-1.5 text-left font-bold text-slate-600">姓名</th>
-                  <th className="bg-violet-50 border border-slate-200 px-2 py-1.5 text-center font-bold text-violet-600">實際工時</th>
-                  <th className="bg-violet-50 border border-slate-200 px-2 py-1.5 text-center font-bold text-violet-600">轉場</th>
-                  <th className="bg-violet-50 border border-slate-200 px-2 py-1.5 text-center font-bold text-violet-600">1.34</th>
-                  <th className="bg-violet-50 border border-slate-200 px-2 py-1.5 text-center font-bold text-violet-600">1.67</th>
-                  <th className="bg-violet-50 border border-slate-200 px-2 py-1.5 text-center font-bold text-violet-600">2.67</th>
-                  <th className="bg-violet-50 border border-slate-200 px-2 py-1.5 text-center font-bold text-violet-600">1</th>
-                  <th className="bg-violet-50 border border-slate-200 px-2 py-1.5 text-center font-bold text-violet-600">2</th>
+                  <th rowSpan={otHeaderRowSpan} className="sticky left-0 z-10 bg-white border border-slate-200 px-2 py-1.5 text-left font-bold text-slate-600">姓名</th>
+                  <th rowSpan={otHeaderRowSpan} className="bg-violet-50 border border-slate-200 px-2 py-1.5 text-center font-bold text-violet-600">實際工時</th>
+                  <th rowSpan={otHeaderRowSpan} className="bg-violet-50 border border-slate-200 px-2 py-1.5 text-center font-bold text-violet-600">轉場</th>
+                  {otDetailed
+                    ? OVERTIME_DETAIL_GROUPS.map((group) => (
+                        <th
+                          key={group.label}
+                          colSpan={group.columns.length}
+                          className={cn(
+                            "border border-slate-200 px-2 py-1.5 text-center font-bold",
+                            group.headerClass,
+                          )}
+                        >
+                          {group.label}
+                        </th>
+                      ))
+                    : otColumns.map((column) => (
+                        <th key={column.key} className="bg-violet-50 border border-slate-200 px-2 py-1.5 text-center font-bold text-violet-600">{column.rate}</th>
+                      ))}
                 </tr>
+                {otDetailed && (
+                  <tr>
+                    {OVERTIME_DETAIL_GROUPS.flatMap((group) =>
+                      group.columns.map((column) => (
+                        <th
+                          key={`${group.label}${column.rate}`}
+                          className={cn(
+                            "border border-slate-200 px-2 py-1 text-center",
+                            group.headerClass,
+                          )}
+                        >
+                          {column.rate}
+                        </th>
+                      )),
+                    )}
+                  </tr>
+                )}
               </thead>
               <tbody>
                 {sorted.map((item) => {
                   const formatValue = (value) => (value > 0 ? value : "-");
-                  const actualHours = item.normal_1_8;
-                  const r134 = +(item.normal_8_10 + item.rest_lte2 + item.nat_8_10).toFixed(2);
-                  const r167 = +(item.normal_gt10 + item.rest_lte8 + item.nat_gt10).toFixed(2);
-                  const r267 = item.rest_gt8;
-                  const r1x = (item.holDayCount + item.natDayCount) * 8;
-                  const r2x = item.hol_gt8;
                   return (
                     <tr key={item.staff.name} className="hover:bg-slate-50">
                       <td className="sticky left-0 z-10 bg-white border border-slate-200 px-2 py-1.5 font-medium text-slate-700 whitespace-nowrap">{item.staff.name}</td>
-                      <td className="border border-slate-200 px-2 py-1.5 text-center text-slate-500">{formatValue(actualHours)}</td>
+                      <td className="border border-slate-200 px-2 py-1.5 text-center text-slate-500">{formatValue(item.normal_1_8)}</td>
                       <td className="border border-slate-200 px-2 py-1.5 text-center text-slate-500">{formatValue(item.transitHoursTotal)}</td>
-                      <td className="border border-slate-200 px-2 py-1.5 text-center text-slate-500">{formatValue(r134)}</td>
-                      <td className="border border-slate-200 px-2 py-1.5 text-center text-slate-500">{formatValue(r167)}</td>
-                      <td className="border border-slate-200 px-2 py-1.5 text-center text-slate-500">{formatValue(r267)}</td>
-                      <td className="border border-slate-200 px-2 py-1.5 text-center text-slate-500">{formatValue(r1x)}</td>
-                      <td className="border border-slate-200 px-2 py-1.5 text-center text-slate-500">{formatValue(r2x)}</td>
+                      {otColumns.map((column) => (
+                        <td key={column.key} className="border border-slate-200 px-2 py-1.5 text-center text-slate-500">{formatValue(column.getValue(item))}</td>
+                      ))}
                     </tr>
                   );
                 })}
